@@ -8,7 +8,6 @@ TOKEN = "8422883640:AAGSAGyB8_BLBP4h5u3Vxvny-RgnOqHewPk"
 DATA_FILE = "sales.json"
 API = f"https://api.telegram.org/bot{TOKEN}"
 
-# user state for multi-step input
 user_state = {}
 
 def load_sales():
@@ -34,11 +33,11 @@ def send_keyboard(chat_id, text, buttons):
 def main_menu(chat_id, msg="چی کار می‌خوای بکنی؟"):
     send_keyboard(chat_id, msg, [
         ["➕ فروش جدید"],
-        ["📋 لیست مشتریان", "📊 آمار فروش"],
+        ["📋 لیست مشتریان", "📊 آمار و سود"],
         ["⏰ در حال انقضا"]
     ])
 
-def format_price(p):
+def fmt(p):
     return f"{int(p):,}"
 
 def add_one_month(date_str):
@@ -52,16 +51,14 @@ def handle(update):
 
     chat_id = msg["chat"]["id"]
     text = msg.get("text", "").strip()
-
     state = user_state.get(chat_id, {})
 
-    # Start
     if text in ["/start", "/menu"]:
         user_state.pop(chat_id, None)
         main_menu(chat_id, "سلام! 👋\nربات ثبت فروش VPN آماده‌ست.")
         return
 
-    # --- Add new sale flow ---
+    # --- فروش جدید ---
     if text == "➕ فروش جدید":
         user_state[chat_id] = {"step": "name"}
         send(chat_id, "📝 نام مشتری را بنویس:")
@@ -69,8 +66,7 @@ def handle(update):
 
     if state.get("step") == "name":
         user_state[chat_id] = {"step": "date", "name": text}
-        today = date.today().strftime("%Y-%m-%d")
-        send_keyboard(chat_id, f"✅ نام: {text}\n\n📅 تاریخ فروش را انتخاب کن:", [
+        send_keyboard(chat_id, f"✅ نام: {text}\n\n📅 تاریخ فروش:", [
             ["امروز (" + date.today().strftime("%Y-%m-%d") + ")"],
             ["تاریخ دیگه‌ای دارم"]
         ])
@@ -84,15 +80,14 @@ def handle(update):
             send(chat_id, "📅 تاریخ فروش رو بنویس (فرمت: YYYY-MM-DD)\nمثلاً: 2024-05-15")
             return
         else:
-            # try to parse custom date
             try:
                 datetime.strptime(text, "%Y-%m-%d")
                 sale_date = text
             except:
-                send(chat_id, "⚠️ فرمت درست نیست. مثلاً بنویس: 2024-05-15")
+                send(chat_id, "⚠️ فرمت درست نیست. مثلاً: 2024-05-15")
                 return
-        user_state[chat_id] = {**state, "step": "price", "sale_date": sale_date}
-        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 مبلغ (تومان) را بنویس:", [
+        user_state[chat_id] = {**state, "step": "sell_price", "sale_date": sale_date}
+        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 قیمت فروش به مشتری (تومان):", [
             ["150000", "200000", "250000"]
         ])
         return
@@ -102,22 +97,40 @@ def handle(update):
             datetime.strptime(text, "%Y-%m-%d")
             sale_date = text
         except:
-            send(chat_id, "⚠️ فرمت درست نیست. مثلاً بنویس: 2024-05-15")
+            send(chat_id, "⚠️ فرمت درست نیست. مثلاً: 2024-05-15")
             return
-        user_state[chat_id] = {**state, "step": "price", "sale_date": sale_date}
-        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 مبلغ (تومان) را بنویس:", [
+        user_state[chat_id] = {**state, "step": "sell_price", "sale_date": sale_date}
+        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 قیمت فروش به مشتری (تومان):", [
             ["150000", "200000", "250000"]
         ])
         return
 
-    if state.get("step") == "price":
+    if state.get("step") == "sell_price":
         try:
-            price = int(text.replace(",", "").replace("،", ""))
+            sell_price = int(text.replace(",", "").replace("،", ""))
         except:
             send(chat_id, "⚠️ فقط عدد بنویس، مثلاً: 150000")
             return
-        user_state[chat_id] = {**state, "step": "note", "price": price}
-        send_keyboard(chat_id, "📝 یادداشت (اختیاری):", [["بدون یادداشت"]])
+        user_state[chat_id] = {**state, "step": "buy_price", "sell_price": sell_price}
+        send_keyboard(chat_id, f"✅ قیمت فروش: {fmt(sell_price)} تومان\n\n🛒 هزینه خرید VPN (تومان):", [
+            ["50000", "80000", "100000"]
+        ])
+        return
+
+    if state.get("step") == "buy_price":
+        try:
+            buy_price = int(text.replace(",", "").replace("،", ""))
+        except:
+            send(chat_id, "⚠️ فقط عدد بنویس، مثلاً: 80000")
+            return
+        profit = state["sell_price"] - buy_price
+        user_state[chat_id] = {**state, "step": "note", "buy_price": buy_price, "profit": profit}
+        send_keyboard(chat_id,
+            f"✅ هزینه خرید: {fmt(buy_price)} تومان\n"
+            f"📈 سود این فروش: {fmt(profit)} تومان\n\n"
+            f"📝 یادداشت (اختیاری):",
+            [["بدون یادداشت"]]
+        )
         return
 
     if state.get("step") == "note":
@@ -127,7 +140,9 @@ def handle(update):
         sale = {
             "id": int(datetime.now().timestamp()),
             "name": state["name"],
-            "price": state["price"],
+            "sell_price": state["sell_price"],
+            "buy_price": state["buy_price"],
+            "profit": state["profit"],
             "date": sale_date,
             "exp_date": exp,
             "note": note,
@@ -140,13 +155,15 @@ def handle(update):
         main_menu(chat_id,
             f"✅ فروش ثبت شد!\n\n"
             f"👤 {sale['name']}\n"
-            f"💰 {format_price(sale['price'])} تومان\n"
-            f"📅 فروش: {sale['date']}\n"
+            f"💰 فروش: {fmt(sale['sell_price'])} تومان\n"
+            f"🛒 خرید: {fmt(sale['buy_price'])} تومان\n"
+            f"📈 سود: {fmt(sale['profit'])} تومان\n"
+            f"📅 تاریخ: {sale['date']}\n"
             f"⏰ انقضا: {sale['exp_date']}"
         )
         return
 
-    # --- List ---
+    # --- لیست ---
     if text == "📋 لیست مشتریان":
         sales = load_sales()
         if not sales:
@@ -155,32 +172,38 @@ def handle(update):
         lines = []
         for i, s in enumerate(sales[:20], 1):
             status = "✅" if s["status"] == "active" else "❌"
+            profit = s.get("profit", s.get("sell_price", s.get("price", 0)))
             lines.append(
                 f"{i}. {status} <b>{s['name']}</b>\n"
-                f"   💰 {format_price(s['price'])} ت | ⏰ {s['exp_date']}"
+                f"   💰 {fmt(s.get('sell_price', s.get('price', 0)))} ت | 📈 سود: {fmt(profit)} ت\n"
+                f"   ⏰ {s['exp_date']}"
                 + (f"\n   💬 {s['note']}" if s.get('note') else "")
             )
         send(chat_id, "\n\n".join(lines))
         main_menu(chat_id, "─────────────")
         return
 
-    # --- Stats ---
-    if text == "📊 آمار فروش":
+    # --- آمار و سود ---
+    if text == "📊 آمار و سود":
         sales = load_sales()
         total = len(sales)
         active = sum(1 for s in sales if s["status"] == "active")
-        revenue = sum(s["price"] for s in sales)
+        total_sell = sum(s.get("sell_price", s.get("price", 0)) for s in sales)
+        total_buy = sum(s.get("buy_price", 0) for s in sales)
+        total_profit = sum(s.get("profit", s.get("sell_price", s.get("price", 0))) for s in sales)
         send(chat_id,
             f"📊 <b>آمار فروش</b>\n\n"
             f"📦 کل فروش: {total}\n"
             f"✅ فعال: {active}\n"
-            f"❌ منقضی: {total - active}\n"
-            f"💰 درآمد کل: {format_price(revenue)} تومان"
+            f"❌ منقضی: {total - active}\n\n"
+            f"💰 کل درآمد: {fmt(total_sell)} تومان\n"
+            f"🛒 کل هزینه خرید: {fmt(total_buy)} تومان\n"
+            f"📈 <b>سود خالص: {fmt(total_profit)} تومان</b>"
         )
         main_menu(chat_id, "─────────────")
         return
 
-    # --- Expiring soon ---
+    # --- در حال انقضا ---
     if text == "⏰ در حال انقضا":
         sales = load_sales()
         today = date.today()
@@ -210,7 +233,6 @@ def handle(update):
         main_menu(chat_id, "─────────────")
         return
 
-    # Default
     main_menu(chat_id, "از منو یه گزینه انتخاب کن 👇")
 
 
