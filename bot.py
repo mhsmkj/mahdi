@@ -1,0 +1,195 @@
+import json
+import os
+from datetime import datetime, date
+from dateutil.relativedelta import relativedelta
+import requests
+
+TOKEN = "8422883640:AAGSAGyB8_BLBP4h5u3Vxvny-RgnOqHewPk"
+DATA_FILE = "sales.json"
+API = f"https://api.telegram.org/bot{TOKEN}"
+
+# user state for multi-step input
+user_state = {}
+
+def load_sales():
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+def save_sales(sales):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(sales, f, ensure_ascii=False, indent=2)
+
+def send(chat_id, text, reply_markup=None):
+    data = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
+    if reply_markup:
+        data["reply_markup"] = json.dumps(reply_markup)
+    requests.post(f"{API}/sendMessage", json=data)
+
+def send_keyboard(chat_id, text, buttons):
+    keyboard = {"keyboard": buttons, "resize_keyboard": True, "one_time_keyboard": False}
+    send(chat_id, text, keyboard)
+
+def main_menu(chat_id, msg="چی کار می‌خوای بکنی؟"):
+    send_keyboard(chat_id, msg, [
+        ["➕ فروش جدید"],
+        ["📋 لیست مشتریان", "📊 آمار فروش"],
+        ["⏰ در حال انقضا"]
+    ])
+
+def format_price(p):
+    return f"{int(p):,}"
+
+def add_one_month(date_str):
+    d = datetime.strptime(date_str, "%Y-%m-%d")
+    return (d + relativedelta(months=1)).strftime("%Y-%m-%d")
+
+def handle(update):
+    msg = update.get("message")
+    if not msg:
+        return
+
+    chat_id = msg["chat"]["id"]
+    text = msg.get("text", "").strip()
+
+    state = user_state.get(chat_id, {})
+
+    # Start
+    if text in ["/start", "/menu"]:
+        user_state.pop(chat_id, None)
+        main_menu(chat_id, "سلام! 👋\nربات ثبت فروش VPN آماده‌ست.")
+        return
+
+    # --- Add new sale flow ---
+    if text == "➕ فروش جدید":
+        user_state[chat_id] = {"step": "name"}
+        send(chat_id, "📝 نام مشتری را بنویس:")
+        return
+
+    if state.get("step") == "name":
+        user_state[chat_id] = {"step": "price", "name": text}
+        send_keyboard(chat_id, f"✅ نام: {text}\n\n💰 مبلغ (تومان) را بنویس:", [
+            ["150000", "200000", "250000"]
+        ])
+        return
+
+    if state.get("step") == "price":
+        try:
+            price = int(text.replace(",", "").replace("،", ""))
+        except:
+            send(chat_id, "⚠️ فقط عدد بنویس، مثلاً: 150000")
+            return
+        user_state[chat_id] = {**state, "step": "note", "price": price}
+        send_keyboard(chat_id, "📝 یادداشت (اختیاری):", [["بدون یادداشت"]])
+        return
+
+    if state.get("step") == "note":
+        note = "" if text == "بدون یادداشت" else text
+        today = date.today().strftime("%Y-%m-%d")
+        exp = add_one_month(today)
+        sale = {
+            "id": int(datetime.now().timestamp()),
+            "name": state["name"],
+            "price": state["price"],
+            "date": today,
+            "exp_date": exp,
+            "note": note,
+            "status": "active"
+        }
+        sales = load_sales()
+        sales.insert(0, sale)
+        save_sales(sales)
+        user_state.pop(chat_id, None)
+        main_menu(chat_id,
+            f"✅ فروش ثبت شد!\n\n"
+            f"👤 {sale['name']}\n"
+            f"💰 {format_price(sale['price'])} تومان\n"
+            f"📅 فروش: {sale['date']}\n"
+            f"⏰ انقضا: {sale['exp_date']}"
+        )
+        return
+
+    # --- List ---
+    if text == "📋 لیست مشتریان":
+        sales = load_sales()
+        if not sales:
+            main_menu(chat_id, "هنوز فروشی ثبت نشده!")
+            return
+        lines = []
+        for i, s in enumerate(sales[:20], 1):
+            status = "✅" if s["status"] == "active" else "❌"
+            lines.append(
+                f"{i}. {status} <b>{s['name']}</b>\n"
+                f"   💰 {format_price(s['price'])} ت | ⏰ {s['exp_date']}"
+                + (f"\n   💬 {s['note']}" if s.get('note') else "")
+            )
+        send(chat_id, "\n\n".join(lines))
+        main_menu(chat_id, "─────────────")
+        return
+
+    # --- Stats ---
+    if text == "📊 آمار فروش":
+        sales = load_sales()
+        total = len(sales)
+        active = sum(1 for s in sales if s["status"] == "active")
+        revenue = sum(s["price"] for s in sales)
+        send(chat_id,
+            f"📊 <b>آمار فروش</b>\n\n"
+            f"📦 کل فروش: {total}\n"
+            f"✅ فعال: {active}\n"
+            f"❌ منقضی: {total - active}\n"
+            f"💰 درآمد کل: {format_price(revenue)} تومان"
+        )
+        main_menu(chat_id, "─────────────")
+        return
+
+    # --- Expiring soon ---
+    if text == "⏰ در حال انقضا":
+        sales = load_sales()
+        today = date.today()
+        expiring = []
+        for s in sales:
+            if s["status"] == "active":
+                try:
+                    exp = datetime.strptime(s["exp_date"], "%Y-%m-%d").date()
+                    days_left = (exp - today).days
+                    if days_left <= 5:
+                        expiring.append((s, days_left))
+                except:
+                    pass
+        if not expiring:
+            main_menu(chat_id, "✅ هیچ اشتراکی در ۵ روز آینده منقضی نمیشه!")
+            return
+        lines = []
+        for s, d in expiring:
+            if d < 0:
+                label = f"⚠️ {abs(d)} روز پیش منقضی شد"
+            elif d == 0:
+                label = "🔴 امروز منقضی میشه!"
+            else:
+                label = f"🟡 {d} روز مانده"
+            lines.append(f"👤 <b>{s['name']}</b>\n   {label}")
+        send(chat_id, "⏰ <b>در حال انقضا:</b>\n\n" + "\n\n".join(lines))
+        main_menu(chat_id, "─────────────")
+        return
+
+    # Default
+    main_menu(chat_id, "از منو یه گزینه انتخاب کن 👇")
+
+
+def run():
+    offset = 0
+    print("ربات شروع به کار کرد...")
+    while True:
+        try:
+            r = requests.get(f"{API}/getUpdates", params={"offset": offset, "timeout": 30}, timeout=35)
+            updates = r.json().get("result", [])
+            for update in updates:
+                offset = update["update_id"] + 1
+                handle(update)
+        except Exception as e:
+            print(f"خطا: {e}")
+
+if __name__ == "__main__":
+    run()
