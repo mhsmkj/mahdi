@@ -68,8 +68,44 @@ def handle(update):
         return
 
     if state.get("step") == "name":
-        user_state[chat_id] = {"step": "price", "name": text}
-        send_keyboard(chat_id, f"✅ نام: {text}\n\n💰 مبلغ (تومان) را بنویس:", [
+        user_state[chat_id] = {"step": "date", "name": text}
+        today = date.today().strftime("%Y-%m-%d")
+        send_keyboard(chat_id, f"✅ نام: {text}\n\n📅 تاریخ فروش را انتخاب کن:", [
+            ["امروز (" + date.today().strftime("%Y-%m-%d") + ")"],
+            ["تاریخ دیگه‌ای دارم"]
+        ])
+        return
+
+    if state.get("step") == "date":
+        if text.startswith("امروز"):
+            sale_date = date.today().strftime("%Y-%m-%d")
+        elif text == "تاریخ دیگه‌ای دارم":
+            user_state[chat_id] = {**state, "step": "custom_date"}
+            send(chat_id, "📅 تاریخ فروش رو بنویس (فرمت: YYYY-MM-DD)\nمثلاً: 2024-05-15")
+            return
+        else:
+            # try to parse custom date
+            try:
+                datetime.strptime(text, "%Y-%m-%d")
+                sale_date = text
+            except:
+                send(chat_id, "⚠️ فرمت درست نیست. مثلاً بنویس: 2024-05-15")
+                return
+        user_state[chat_id] = {**state, "step": "price", "sale_date": sale_date}
+        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 مبلغ (تومان) را بنویس:", [
+            ["150000", "200000", "250000"]
+        ])
+        return
+
+    if state.get("step") == "custom_date":
+        try:
+            datetime.strptime(text, "%Y-%m-%d")
+            sale_date = text
+        except:
+            send(chat_id, "⚠️ فرمت درست نیست. مثلاً بنویس: 2024-05-15")
+            return
+        user_state[chat_id] = {**state, "step": "price", "sale_date": sale_date}
+        send_keyboard(chat_id, f"✅ تاریخ: {sale_date}\n\n💰 مبلغ (تومان) را بنویس:", [
             ["150000", "200000", "250000"]
         ])
         return
@@ -86,13 +122,13 @@ def handle(update):
 
     if state.get("step") == "note":
         note = "" if text == "بدون یادداشت" else text
-        today = date.today().strftime("%Y-%m-%d")
-        exp = add_one_month(today)
+        sale_date = state.get("sale_date", date.today().strftime("%Y-%m-%d"))
+        exp = add_one_month(sale_date)
         sale = {
             "id": int(datetime.now().timestamp()),
             "name": state["name"],
             "price": state["price"],
-            "date": today,
+            "date": sale_date,
             "exp_date": exp,
             "note": note,
             "status": "active"
